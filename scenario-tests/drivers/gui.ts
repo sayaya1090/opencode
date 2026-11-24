@@ -1,12 +1,13 @@
 import { createRequire } from 'node:module'
-import { open, readFile, mkdir, writeFile } from 'node:fs/promises'
+import { open, readFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { createServer } from 'node:net'
 import { spawn } from 'node:child_process'
 import path from 'node:path'
-import { messages, sessions, type Driver } from '../scenarios/session-reopen.ts'
+import { apiMessages, type Driver, type Fixture } from '../lib/scenario.ts'
 
-export async function withGui(target: string, source: string, artifacts: string, execute: (driver: Driver) => Promise<void>) {
+export async function withGui(target: string, source: string, artifacts: string, fixture: Fixture, execute: (driver: Driver) => Promise<void>) {
+  const sessions = fixture.sessions
   const app = path.join(source, 'packages/app')
   const require = createRequire(path.join(app, 'package.json'))
   const { chromium, expect } = require('@playwright/test')
@@ -34,6 +35,7 @@ export async function withGui(target: string, source: string, artifacts: string,
   let launchError: Error | undefined
   child.on('error', error => { launchError = error })
   let browser, page
+  let passed = false
   try {
     let endpoint = origin
     await expect.poll(async () => {
@@ -70,7 +72,7 @@ export async function withGui(target: string, source: string, artifacts: string,
         return contents ? JSON.parse(contents).url : undefined
       }, { timeout: 60000 }).toBe(origin)
     }
-    await mockWorkspace(page, {name: 'Scenario', server, sessions: sessions.map(({id,title}) => ({id,title})), pageMessages: (id: string) => ({items: sessions.filter(s => s.id === id).flatMap(s => [...messages(s)])})})
+    await mockWorkspace(page, {name: 'Scenario', server, sessions: sessions.map(({id,title}) => ({id,title})), pageMessages: (id: string) => ({items: sessions.filter(s => s.id === id).flatMap(s => apiMessages(s))})})
     if (desktop) {
       await page.route(`${server}/api/experimental/migration/v1`, route =>
         route.fulfill({ json: { status: 'completed' } }),
@@ -101,13 +103,19 @@ export async function withGui(target: string, source: string, artifacts: string,
         await expect(text).toBeVisible()
       },
     })
+    // 성공한 실행의 앱 프로필(Electron 캐시 포함)은 크기가 크므로 남기지 않는다. 실패하면 조사용으로 남긴다.
+    passed = true
   } catch (error) {
     if (page) await page.screenshot({path:path.join(artifacts,'failure.png'),timeout:5000}).catch(() => {})
     throw error
   } finally {
     try { await browser?.close() } finally {
+      const exited = child.exitCode !== null || child.signalCode ? Promise.resolve() : new Promise(resolve => child.once('exit', resolve))
       if (child.pid) { try { process.kill(-child.pid,'SIGTERM') } catch (error) { if (error.code !== 'ESRCH') throw error } }
+      await exited
       await log.close()
+      // 종료 중인 Electron 도우미 프로세스가 잠시 더 쓸 수 있어 재시도한다. 프로필 정리는 부가 작업이라 실패해도 결과를 바꾸지 않는다.
+      if (passed) await rm(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }).catch(error => console.warn(`프로필을 지우지 못했습니다: ${profile}\n${error}`))
     }
   }
 }

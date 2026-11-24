@@ -1,13 +1,14 @@
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { messages, sessions, type Driver } from '../scenarios/session-reopen'
+import { apiMessages, type Driver, type Fixture } from '../lib/scenario.ts'
 
-export async function withTui(source: string, artifacts: string, execute: (driver: Driver) => Promise<void>) {
-  const fixture = (file: string) => import(pathToFileURL(path.join(source, 'packages/tui/test/fixture', file)).href)
-  const { createAppFixture } = await fixture('app.ts')
-  const { directory, json } = await fixture('tui-client.ts')
-  const { waitForHighlightedFrame } = await fixture('frame.ts')
+export async function withTui(source: string, artifacts: string, fixture: Fixture, execute: (driver: Driver) => Promise<void>) {
+  const sessions = fixture.sessions
+  const helper = (file: string) => import(pathToFileURL(path.join(source, 'packages/tui/test/fixture', file)).href)
+  const { createAppFixture } = await helper('app.ts')
+  const { directory, json } = await helper('tui-client.ts')
+  const { waitForHighlightedFrame } = await helper('frame.ts')
   const state = path.join(artifacts, 'state')
   const tabDir = path.join(state, 'test/tui')
   await mkdir(tabDir, { recursive: true })
@@ -22,7 +23,7 @@ export async function withTui(source: string, artifacts: string, execute: (drive
       const index = sessions.findIndex(s => s.id === id)
       if (index < 0 || !url.pathname.startsWith('/api/session/')) return
       if (!resource) return json({ data: records[index] })
-      if (resource === 'message') return json({ data: messages(sessions[index]).toReversed(), cursor: {} })
+      if (resource === 'message') return json({ data: apiMessages(sessions[index]).toReversed(), cursor: {} })
       if (resource === 'inbox' || resource === 'permission') return json({ data: [] })
     },
   })
@@ -33,7 +34,7 @@ export async function withTui(source: string, artifacts: string, execute: (drive
         app.mockInput.pressKey(String(sessions.indexOf(session) + 1), { ctrl: true })
       },
       async expectConversation(session, answer) {
-        await waitForHighlightedFrame(app, (frame: string) => frame.includes(session.title) && frame.split(answer).length === 2 && sessions.every(other => other === session || !frame.includes(other.answer)))
+        await waitForHighlightedFrame(app, (frame: string) => frame.includes(session.title) && frame.split(answer).length === 2 && sessions.every(other => other === session || other.turns.every(turn => !frame.includes(turn.assistant))))
       },
     })
   } finally {
