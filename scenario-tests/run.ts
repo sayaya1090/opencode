@@ -36,6 +36,7 @@ for (const [name, scenario] of selected) {
     const responses: Response[] = []
     let stage = '환경 준비'
     let failure: string | undefined
+    let stack: string | undefined
     const step: Step = async (stepName, action) => {
       stage = stepName
       await action()
@@ -55,11 +56,13 @@ for (const [name, scenario] of selected) {
       if (env === 'tui') await (await import('./drivers/tui.ts')).withTui(source, artifacts, scenario.fixture, execute, mode)
       else await (await import('./drivers/gui.ts')).withGui(env, source, artifacts, scenario.fixture, execute, mode)
     } catch (error) {
-      failure = error instanceof Error ? error.stack ?? error.message : String(error)
-      console.error(`${name} / ${env} ✗ ${stage}\n${failure}`)
+      // Bun은 메시지에 따라 stack 첫 줄에 메시지를 넣지 않는 경우가 있어, 메시지와 stack을 따로 남긴다.
+      failure = error instanceof Error ? error.message || String(error) : String(error)
+      stack = error instanceof Error ? error.stack : undefined
+      console.error(`${name} / ${env} ✗ ${stage}\n${failure}\n${stack ?? ''}`)
       process.exitCode = 1
     } finally {
-      await writeFile(path.join(artifacts, 'result.json'), JSON.stringify({ scenario: name, environment: env, ...(modelName && { model: modelName }), passed: !failure, steps, ...(model && { responses }), ...(failure && { failedStep: stage, error: failure }) }, null, 2))
+      await writeFile(path.join(artifacts, 'result.json'), JSON.stringify({ scenario: name, environment: env, ...(modelName && { model: modelName }), passed: !failure, steps, ...(model && { responses }), ...(failure && { failedStep: stage, error: failure, stack }) }, null, 2))
     }
   }
 }

@@ -70,6 +70,57 @@ export OPENCODE_SOURCE=/absolute/path/to/opencode
 - 질문당 대기 시간은 기본 300초이며 `SCENARIO_MODEL_TIMEOUT`(초)으로 바꿀 수 있습니다. 로컬 `gpt-oss:20b` 기준으로 질문 하나에 2~170초가 걸렸습니다. 에이전트가 작업 디렉터리를 도구로 살펴본 경우 오래 걸립니다.
 - 없는 모델을 지정하면 첫 `모델 응답` 단계에서 `Model unavailable`로 실패합니다.
 
+## MCP·플러그인 테스트
+
+모델 모드에서 시나리오가 MCP 서버와 플러그인을 함께 올리고, 모델이 그 도구를 실제로 호출해 성공하는지 확인할 수 있습니다. 예시는 `scenarios/extension-tools.ts`입니다.
+
+```sh
+./test.sh all extension-tools --model ollama/gpt-oss:20b
+```
+
+`fixtures/`에는 의존성 없는 테스트용 확장이 있습니다.
+
+- `echo-mcp.mjs`: stdio MCP 서버. `echo` 도구가 `ECHO:<text>`를 돌려줍니다. 모델에게는 `scenario_echo_echo`로 보입니다(서버 이름_도구 이름).
+- `echo-plugin.js`: 플러그인. `scenario_reverse` 도구가 text를 거꾸로 돌려줍니다.
+
+### 선언 방법
+
+`fixture.extensions`에 확장을, 질문(`turns`)마다 `tool`에 모델이 반드시 호출해야 할 도구를 적습니다.
+
+```ts
+fixture: {
+  sessions: [{ id: 'ses_mcp', title: 'MCP 도구', turns: [{
+    user: 'scenario_echo_echo 도구를 text "pong-42"로 호출하고 결과를 알려줘.',
+    assistant: 'ECHO:pong-42',
+    tool: { name: 'scenario_echo_echo', output: 'ECHO:pong-42' },
+  }] }],
+  extensions: {
+    mcp: { scenario_echo: { command: ['node', '/절대/경로/echo-mcp.mjs'] } },
+    plugins: ['/절대/경로/echo-plugin.js'],
+  },
+}
+```
+
+- `mcp`: 이름별 로컬(stdio) MCP 서버. `command`, 선택적으로 `environment`를 적습니다. 모델이 도구를 바로 부를 수 있도록 `codemode: false`로 등록합니다.
+- `plugins`: `.js`·`.mjs`·`.ts` 파일 경로는 테스트 서버 설정 디렉터리의 `plugins/`에 복사해 올립니다. 그 밖의 값(npm 패키지 이름, 디렉터리)은 설정의 `plugins`에 그대로 넣습니다. 플러그인 도구도 Code Mode 안에만 두지 않으려면 도구 `options`에 `codemode: false`를 주세요(`fixtures/echo-plugin.js` 참고).
+- `tool.output`을 주면 도구 결과에 그 문자열이 있어야 통과합니다.
+
+### 판정 단계
+
+| 단계 | 통과 조건 |
+|---|---|
+| `확장 로드: MCP <이름>` | `/api/mcp`에서 해당 서버가 `connected`. `failed`면 서버가 보고한 오류로 즉시 실패 |
+| `확장 로드: 플러그인 <파일>` | `/api/plugin`에서 해당 플러그인이 `active`. 60초 안에 보이지 않으면 서버 로그의 플러그인 로드 오류를 붙여 실패 |
+| `모델 응답: …` | 기존 응답 기준에 더해, `tool`로 지정한 도구 호출 기록이 있고 `completed`이며 결과에 `output`이 있음 |
+
+도구 호출 여부는 답변 문장이 아니라 메시지의 도구 호출 기록으로 판정합니다. 검증 중 모델이 실패한 도구 결과를 성공한 것처럼 지어내 답한 사례가 있었습니다. `result.json`의 `responses[].tools`에 질문마다 호출한 도구와 상태가 남습니다.
+
+### 확인된 OpenCode v2.3.2 동작
+
+- 설정 `plugins`에 **로컬 디렉터리**를 적으면 Bun에서 로드되지 않습니다. 진입 파일을 찾을 때 없는 `tui`·`rpc` 파일의 오류(`ResolveMessage`)가 `Error` 인스턴스가 아니라서 무시되지 않기 때문입니다(`packages/plugin/src/host.ts`의 `resolve`). 이때 플러그인 전체가 다시 로드되지 않아 기본 `build` 에이전트도 사라집니다. 이 테스트는 `확장 로드: 플러그인` 단계에서 서버 로그의 원인(`Cannot find module '…/tui'`)과 함께 실패를 보고합니다. 단일 파일 플러그인은 영향이 없습니다.
+- MCP 도구와 플러그인 도구는 기본으로 Code Mode의 `execute` 안에서만 보입니다. `codemode: false`가 없으면 모델이 `No tool named …` 오류를 받습니다.
+- 작은 로컬 모델은 지시해도 가끔 도구를 호출하지 않습니다. 이때 `모델 응답` 단계가 `모델이 … 도구를 호출하지 않았습니다`로 실패합니다.
+
 ## 시나리오 작성
 
 `scenarios/<이름>.ts` 파일을 추가하면 실행기가 자동으로 찾습니다. 파일은 `defineScenario`로 만든 객체를 기본 내보내기로 둡니다.

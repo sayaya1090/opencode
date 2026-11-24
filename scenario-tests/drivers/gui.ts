@@ -5,13 +5,13 @@ import { createServer } from 'node:net'
 import { spawn, spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { apiMessages, type Driver, type Fixture } from '../lib/scenario.ts'
-import { expectedText, serverEnv, startServer, type Answers, type ModelMode } from '../lib/model.ts'
+import { expectedText, installPlugins, serverEnv, startServer, type Answers, type ModelMode } from '../lib/model.ts'
 
 export async function withGui(target: string, source: string, artifacts: string, fixture: Fixture, execute: (driver: Driver) => Promise<void>, mode?: ModelMode) {
   const sessions = fixture.sessions
   const work = path.join(artifacts, 'work')
   // 모델 모드에서 웹은 테스트가 띄운 실제 서버에, 데스크톱은 앱이 띄우는 사이드카 서버에 연결한다.
-  const real = mode && target !== 'desktop' ? await startServer(source, path.join(artifacts, 'server')) : undefined
+  const real = mode && target !== 'desktop' ? await startServer(source, path.join(artifacts, 'server'), fixture.extensions) : undefined
   let answers: Answers | undefined
   const app = path.join(source, 'packages/app')
   const require = createRequire(path.join(app, 'package.json'))
@@ -29,13 +29,14 @@ export async function withGui(target: string, source: string, artifacts: string,
     const userData = path.join(profile, 'desktop')
     await mkdir(userData, { recursive: true })
     await writeFile(path.join(userData, 'opencode.settings'), JSON.stringify({ firstLaunchOnboardingComplete: true }))
+    if (mode) await installPlugins(path.join(profile, 'config'), fixture.extensions)
     const config = path.join(profile, 'config/opencode')
     await mkdir(config, { recursive: true })
     await writeFile(path.join(config, 'service-local.json'), JSON.stringify({ hostname: '127.0.0.1', port }))
   }
   const child = spawn('bun', desktop ? ['run', 'dev:desktop'] : ['run', 'dev', '--host', '127.0.0.1', '--strictPort', '--port', String(port)], {
     cwd: desktop ? source : app, detached: true, stdio: ['ignore', log.fd, log.fd],
-    env: { ...process.env, ...(real ? { VITE_OPENCODE_SERVER_HOST: '127.0.0.1', VITE_OPENCODE_SERVER_PORT: new URL(real.server.url).port } : { VITE_OPENCODE_TEST_FIXTURES: '1', VITE_OPENCODE_SERVER_HOST: '127.0.0.1', VITE_OPENCODE_SERVER_PORT: '4096' }), ...(mode ? serverEnv() : {}), OPENCODE_DESKTOP_TEST_ROOT: profile, XDG_CONFIG_HOME: path.join(profile,'config'), XDG_STATE_HOME: path.join(profile,'state'), XDG_DATA_HOME: path.join(profile,'data'), XDG_CACHE_HOME: path.join(profile,'cache'), OPENCODE_DESKTOP_ISOLATED_SERVER: '0', OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT: '0' },
+    env: { ...process.env, ...(real ? { VITE_OPENCODE_SERVER_HOST: '127.0.0.1', VITE_OPENCODE_SERVER_PORT: new URL(real.server.url).port } : { VITE_OPENCODE_TEST_FIXTURES: '1', VITE_OPENCODE_SERVER_HOST: '127.0.0.1', VITE_OPENCODE_SERVER_PORT: '4096' }), ...(mode ? serverEnv(fixture.extensions) : {}), OPENCODE_DESKTOP_TEST_ROOT: profile, XDG_CONFIG_HOME: path.join(profile,'config'), XDG_STATE_HOME: path.join(profile,'state'), XDG_DATA_HOME: path.join(profile,'data'), XDG_CACHE_HOME: path.join(profile,'cache'), OPENCODE_DESKTOP_ISOLATED_SERVER: '0', OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT: '0' },
   })
   let launchError: Error | undefined
   child.on('error', error => { launchError = error })
@@ -77,7 +78,7 @@ export async function withGui(target: string, source: string, artifacts: string,
         return contents ? JSON.parse(contents).url : undefined
       }, { timeout: 60000 }).toBe(origin)
       // 모델 모드에서는 앱이 띄운 사이드카 서버에 시나리오 세션을 만든다. 비밀번호는 서비스 등록 파일에 있다.
-      if (mode) answers = await mode.seed({ url: origin, password: JSON.parse(await readFile(registration, 'utf8')).password }, work)
+      if (mode) answers = await mode.seed({ url: origin, password: JSON.parse(await readFile(registration, 'utf8')).password, log: path.join(profile, 'data/opencode/log') }, work)
     }
     if (real && mode) answers = await mode.seed(real.server, work)
     if (!mode) {

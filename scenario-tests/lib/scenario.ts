@@ -1,8 +1,13 @@
 // 시나리오 파일(scenarios/*.ts)과 환경별 드라이버(drivers/*.ts)가 공유하는 형식.
 
-export type Turn = { user: string; assistant: string }
+// tool: 모델 모드에서 이 질문에 모델이 반드시 호출해 성공해야 하는 도구. output을 주면 도구 결과에 그 문자열이 있어야 한다.
+export type ToolExpectation = { name: string; output?: string }
+export type Turn = { user: string; assistant: string; tool?: ToolExpectation }
 export type Session = { id: string; title: string; turns: Turn[] }
-export type Fixture = { sessions: Session[] }
+// 모델 모드에서 서버에 함께 올릴 MCP 서버와 플러그인. 모의 모드에서는 쓰지 않는다.
+export type McpServer = { command: string[]; environment?: Record<string, string> }
+export type Extensions = { mcp?: Record<string, McpServer>; plugins?: string[] }
+export type Fixture = { sessions: Session[]; extensions?: Extensions }
 
 // 세 환경(TUI·웹·데스크톱)이 각자 구현하는 사용자 행동.
 export type Driver = {

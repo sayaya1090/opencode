@@ -14,7 +14,7 @@ export async function withTui(source: string, artifacts: string, fixture: Fixtur
   const tabDir = path.join(state, 'test/tui')
   await mkdir(tabDir, { recursive: true })
   await Bun.write(path.join(tabDir, 'tabs.json'), JSON.stringify({ global: { tabs: sessions.map(s => ({ sessionID: s.id })), unread: {} }, cwd: {} }))
-  const real = mode ? await startServer(source, path.join(artifacts, 'server')) : undefined
+  const real = mode ? await startServer(source, path.join(artifacts, 'server'), fixture.extensions) : undefined
   const cwd = process.cwd()
   // 픽스처 서버는 멈출 때 열린 요청을 기다린다. 실제 서버로 넘긴 이벤트 스트림은 끝나지 않으므로 정리 전에 끊는다.
   const upstream = new AbortController()
