@@ -5,9 +5,14 @@ import { createServer } from 'node:net'
 import { spawn, spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { apiMessages, type Driver, type Fixture } from '../lib/scenario.ts'
+import { expectedText, serverEnv, startServer, type Answers, type ModelMode } from '../lib/model.ts'
 
-export async function withGui(target: string, source: string, artifacts: string, fixture: Fixture, execute: (driver: Driver) => Promise<void>) {
+export async function withGui(target: string, source: string, artifacts: string, fixture: Fixture, execute: (driver: Driver) => Promise<void>, mode?: ModelMode) {
   const sessions = fixture.sessions
+  const work = path.join(artifacts, 'work')
+  // 모델 모드에서 웹은 테스트가 띄운 실제 서버에, 데스크톱은 앱이 띄우는 사이드카 서버에 연결한다.
+  const real = mode && target !== 'desktop' ? await startServer(source, path.join(artifacts, 'server')) : undefined
+  let answers: Answers | undefined
   const app = path.join(source, 'packages/app')
   const require = createRequire(path.join(app, 'package.json'))
   const { chromium, expect } = require('@playwright/test')
@@ -30,7 +35,7 @@ export async function withGui(target: string, source: string, artifacts: string,
   }
   const child = spawn('bun', desktop ? ['run', 'dev:desktop'] : ['run', 'dev', '--host', '127.0.0.1', '--strictPort', '--port', String(port)], {
     cwd: desktop ? source : app, detached: true, stdio: ['ignore', log.fd, log.fd],
-    env: { ...process.env, VITE_OPENCODE_TEST_FIXTURES: '1', VITE_OPENCODE_SERVER_HOST: '127.0.0.1', VITE_OPENCODE_SERVER_PORT: '4096', OPENCODE_DESKTOP_TEST_ROOT: profile, XDG_CONFIG_HOME: path.join(profile,'config'), XDG_STATE_HOME: path.join(profile,'state'), XDG_DATA_HOME: path.join(profile,'data'), XDG_CACHE_HOME: path.join(profile,'cache'), OPENCODE_DESKTOP_ISOLATED_SERVER: '0', OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT: '0' },
+    env: { ...process.env, ...(real ? { VITE_OPENCODE_SERVER_HOST: '127.0.0.1', VITE_OPENCODE_SERVER_PORT: new URL(real.server.url).port } : { VITE_OPENCODE_TEST_FIXTURES: '1', VITE_OPENCODE_SERVER_HOST: '127.0.0.1', VITE_OPENCODE_SERVER_PORT: '4096' }), ...(mode ? serverEnv() : {}), OPENCODE_DESKTOP_TEST_ROOT: profile, XDG_CONFIG_HOME: path.join(profile,'config'), XDG_STATE_HOME: path.join(profile,'state'), XDG_DATA_HOME: path.join(profile,'data'), XDG_CACHE_HOME: path.join(profile,'cache'), OPENCODE_DESKTOP_ISOLATED_SERVER: '0', OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT: '0' },
   })
   let launchError: Error | undefined
   child.on('error', error => { launchError = error })
@@ -62,21 +67,26 @@ export async function withGui(target: string, source: string, artifacts: string,
     const { esm, transform } = createRequire(require.resolve('@playwright/test'))('playwright/lib/common')
     await esm.registerESMLoader()
     const { mockWorkspace } = await transform.requireOrImport(path.join(app, 'e2e/utils/workspace.ts'))
-    const { sessionHref, SERVER } = await transform.requireOrImport(path.join(app, 'e2e/utils/app.ts'))
-    const key = desktop ? 'sidecar' : SERVER
-    const server = desktop ? origin : SERVER
+    const { sessionHref, SERVER, seed } = await transform.requireOrImport(path.join(app, 'e2e/utils/app.ts'))
+    const key = desktop ? 'sidecar' : real ? real.server.url : SERVER
+    const server = desktop ? origin : real ? real.server.url : SERVER
     if (desktop) {
       const registration = path.join(profile, 'state/opencode/service-local.json')
       await expect.poll(async () => {
         const contents = await readFile(registration, 'utf8').catch(() => '')
         return contents ? JSON.parse(contents).url : undefined
       }, { timeout: 60000 }).toBe(origin)
+      // 모델 모드에서는 앱이 띄운 사이드카 서버에 시나리오 세션을 만든다. 비밀번호는 서비스 등록 파일에 있다.
+      if (mode) answers = await mode.seed({ url: origin, password: JSON.parse(await readFile(registration, 'utf8')).password }, work)
     }
-    await mockWorkspace(page, {name: 'Scenario', server, sessions: sessions.map(({id,title}) => ({id,title})), pageMessages: (id: string) => ({items: sessions.filter(s => s.id === id).flatMap(s => apiMessages(s))})})
-    if (desktop) {
-      await page.route(`${server}/api/experimental/migration/v1`, route =>
-        route.fulfill({ json: { status: 'completed' } }),
-      )
+    if (real && mode) answers = await mode.seed(real.server, work)
+    if (!mode) {
+      await mockWorkspace(page, {name: 'Scenario', server, sessions: sessions.map(({id,title}) => ({id,title})), pageMessages: (id: string) => ({items: sessions.filter(s => s.id === id).flatMap(s => apiMessages(s))})})
+      if (desktop) {
+        await page.route(`${server}/api/experimental/migration/v1`, route =>
+          route.fulfill({ json: { status: 'completed' } }),
+        )
+      }
     }
     const first = sessionHref(sessions[0].id, key)
     if (desktop) {
@@ -92,13 +102,20 @@ export async function withGui(target: string, source: string, artifacts: string,
       const firstTab = page.locator(`[data-titlebar-tab-link][href="${first}"]:visible`)
       await expect(firstTab).toHaveCount(1, { timeout: 30000 })
       if (await firstTab.getAttribute('aria-current') !== 'page') await firstTab.click()
+    } else if (real) {
+      await seed(page, { tabs: sessions.map(s => ({ session: s.id, server: real.server.url })) })
+      // 웹 앱은 처음 연 주소의 auth_token으로 실제 서버의 비밀번호를 받는다.
+      await page.goto(`${first}?auth_token=${encodeURIComponent(Buffer.from(`opencode:${real.server.password}`).toString('base64'))}`)
     } else await page.goto(first)
     await execute({
       // 가려진 Electron 창은 프레임을 멈춰 Playwright의 안정성 확인이 끝나지 않는다. 조작 전에 창을 앞으로 가져온다.
       async select(session) { if (desktop) await page.bringToFront(); await page.locator(`[data-titlebar-tab-link][href="${sessionHref(session.id,key)}"]:visible`).click() },
       async expectConversation(session, answer) {
         await expect(page.getByRole('heading', {name:session.title,exact:true})).toBeVisible({timeout:30000})
-        const text = page.locator('[data-timeline-virtual-content]:visible').getByText(answer,{exact:true})
+        const timeline = page.locator('[data-timeline-virtual-content]:visible')
+        // 실제 모델의 답은 매번 달라, 응답 첫 줄 일부가 화면에 보이는지만 확인한다.
+        if (answers) return await expect(timeline.getByText(expectedText(answers, session, answer)).first()).toBeVisible({timeout:30000})
+        const text = timeline.getByText(answer,{exact:true})
         await expect(text).toHaveCount(1,{timeout:10000})
         await expect(text).toBeVisible()
       },
@@ -116,6 +133,7 @@ export async function withGui(target: string, source: string, artifacts: string,
       // 데스크톱 앱이 띄운 백그라운드 서비스는 자기 프로세스 그룹에서 돌아 앱과 함께 종료되지 않는다. 이 실행이 지정한 포트의 소유자를 종료한다.
       if (desktop) stopListeners(port)
       await log.close()
+      await real?.stop()
       // 종료 중인 Electron 도우미 프로세스가 잠시 더 쓸 수 있어 재시도한다. 프로필 정리는 부가 작업이라 실패해도 결과를 바꾸지 않는다.
       if (passed) await rm(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }).catch(error => console.warn(`프로필을 지우지 못했습니다: ${profile}\n${error}`))
     }
