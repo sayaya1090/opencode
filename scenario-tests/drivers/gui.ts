@@ -2,7 +2,7 @@ import { createRequire } from 'node:module'
 import { open, readFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { createServer } from 'node:net'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { apiMessages, type Driver, type Fixture } from '../lib/scenario.ts'
 
@@ -113,9 +113,19 @@ export async function withGui(target: string, source: string, artifacts: string,
       const exited = child.exitCode !== null || child.signalCode ? Promise.resolve() : new Promise(resolve => child.once('exit', resolve))
       if (child.pid) { try { process.kill(-child.pid,'SIGTERM') } catch (error) { if (error.code !== 'ESRCH') throw error } }
       await exited
+      // 데스크톱 앱이 띄운 백그라운드 서비스는 자기 프로세스 그룹에서 돌아 앱과 함께 종료되지 않는다. 이 실행이 지정한 포트의 소유자를 종료한다.
+      if (desktop) stopListeners(port)
       await log.close()
       // 종료 중인 Electron 도우미 프로세스가 잠시 더 쓸 수 있어 재시도한다. 프로필 정리는 부가 작업이라 실패해도 결과를 바꾸지 않는다.
       if (passed) await rm(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }).catch(error => console.warn(`프로필을 지우지 못했습니다: ${profile}\n${error}`))
     }
+  }
+}
+
+function stopListeners(port: number) {
+  // 리스너가 없으면 lsof는 종료 코드 1로 빈 출력을 낸다.
+  const output = spawnSync('lsof', ['-t', `-iTCP:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).stdout
+  for (const pid of output.split('\n').filter(Boolean).map(Number)) {
+    try { process.kill(-pid, 'SIGTERM') } catch (error) { if (error.code !== 'ESRCH') throw error }
   }
 }
