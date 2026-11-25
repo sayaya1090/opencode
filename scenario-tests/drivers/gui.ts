@@ -111,6 +111,7 @@ export async function withGui(target: string, source: string, artifacts: string,
     await execute({
       // 가려진 Electron 창은 프레임을 멈춰 Playwright의 안정성 확인이 끝나지 않는다. 조작 전에 창을 앞으로 가져온다.
       async select(session) { if (desktop) await page.bringToFront(); await page.locator(`[data-titlebar-tab-link][href="${sessionHref(session.id,key)}"]:visible`).click() },
+      async screen() { return page.locator('body').innerText() },
       async expectConversation(session, answer) {
         await expect(page.getByRole('heading', {name:session.title,exact:true})).toBeVisible({timeout:30000})
         const timeline = page.locator('[data-timeline-virtual-content]:visible')

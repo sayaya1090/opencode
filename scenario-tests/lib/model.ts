@@ -6,14 +6,16 @@ import { createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import type { Extensions, Fixture, Session, Step } from './scenario.ts'
+import { mockProvider } from './mock-model.ts'
 
 export type ModelRef = { providerID: string; id: string }
 // log: 서버 로그 디렉터리. 확장 로드가 실패했을 때 원인을 찾아 보고한다.
 export type Server = { url: string; password: string; log?: string }
 export type Answers = Map<string, string>
-export type ModelMode = { model: ModelRef; seed(server: Server, directory: string): Promise<Answers> }
+// seed가 undefined를 돌려주면(목 모델) 화면 확인은 fixture 답변을 그대로 기대한다.
+export type ModelMode = { model: ModelRef; seed(server: Server, directory: string): Promise<Answers | undefined> }
 export type ToolCall = { name: string; status: string; error?: string }
-export type Response = { session: string; turn: number; prompt: string; passed: boolean; ms: number; finish?: string; answer?: string; tools?: ToolCall[]; error?: string }
+export type Response = { session: string; turn: number; prompt: string; passed: boolean; ms: number; modelMs?: number; overheadMs?: number; limitMs?: number; finish?: string; answer?: string; tools?: ToolCall[]; error?: string }
 
 export function parseModel(value: string): ModelRef {
   const slash = value.indexOf('/')
@@ -23,17 +25,22 @@ export function parseModel(value: string): ModelRef {
 
 // 사용자 설정 전체를 넘기면 로드할 수 없는 로컬 플러그인 때문에 기본 에이전트까지 빠질 수 있어, 모델 제공자 정의만 넘긴다.
 export function configContent(extensions?: Extensions) {
+  const config = process.env.SCENARIO_MOCK_URL ? { providers: mockProvider(process.env.SCENARIO_MOCK_URL) } : userProviders()
+  // MCP 도구는 기본으로 Code Mode 안에서만 보이므로, 모델이 바로 부를 수 있게 codemode를 끈다.
+  const servers = Object.entries(extensions?.mcp ?? {}).map(([name, server]) => [name, { type: 'local', codemode: false, ...server }])
+  const plugins = (extensions?.plugins ?? []).filter((entry) => !pluginFile(entry))
+  return JSON.stringify({ ...config, ...(servers.length && { mcp: { servers: Object.fromEntries(servers) } }), ...(plugins.length && { plugins }) })
+}
+
+// 목 모델이 아니면 사용자 설정에서 모델 제공자 정의만 가져온다.
+function userProviders() {
   const file = process.env.SCENARIO_MODEL_CONFIG ?? path.join(os.homedir(), '.config/opencode/opencode.jsonc')
   const result = spawnSync('bun', ['-e', 'const c = (await import(process.env.SCENARIO_CONFIG_FILE)).default; console.log(JSON.stringify({ providers: c.providers ?? {} }))'], {
     encoding: 'utf8',
     env: { ...process.env, SCENARIO_CONFIG_FILE: file },
   })
   if (result.status !== 0) throw new Error(`모델 제공자 설정을 읽지 못했습니다: ${file}\n${result.stderr}`)
-  const config = JSON.parse(result.stdout)
-  // MCP 도구는 기본으로 Code Mode 안에서만 보이므로, 모델이 바로 부를 수 있게 codemode를 끈다.
-  const servers = Object.entries(extensions?.mcp ?? {}).map(([name, server]) => [name, { type: 'local', codemode: false, ...server }])
-  const plugins = (extensions?.plugins ?? []).filter((entry) => !pluginFile(entry))
-  return JSON.stringify({ ...config, ...(servers.length && { mcp: { servers: Object.fromEntries(servers) } }), ...(plugins.length && { plugins }) })
+  return JSON.parse(result.stdout)
 }
 
 const pluginFile = (entry: string) => /\.(m?js|ts)$/.test(entry)
@@ -132,12 +139,13 @@ async function waitFor(check: () => Promise<boolean>, timeout: number, message: 
   const deadline = Date.now() + timeout
   while (!(await check())) {
     if (Date.now() > deadline) throw new Error(typeof message === 'string' ? message : await message())
-    await new Promise((resolve) => setTimeout(resolve, 1000))
+    await new Promise((resolve) => setTimeout(resolve, 250))
   }
 }
 
 type ToolState = { status: string; error?: { message?: string }; content?: { type: string; text?: string }[] }
-type Message = { type: string; error?: { message?: string }; finish?: string; outcome?: string; content?: { type: string; text?: string; name?: string; state?: ToolState }[] }
+type MessageTime = { created?: number; streamed?: number; completed?: number }
+type Message = { type: string; time?: MessageTime; error?: { message?: string }; finish?: string; outcome?: string; content?: { type: string; text?: string; name?: string; state?: ToolState }[] }
 
 const key = (session: Session, turn: number) => `${session.id}#${turn}`
 
@@ -145,7 +153,7 @@ const key = (session: Session, turn: number) => `${session.id}#${turn}`
 const unattended = [{ action: 'question', resource: '*', effect: 'deny' }]
 
 // fixture의 세션을 실제 서버에 만들고 각 턴의 사용자 질문을 보낸다. 질문마다 '모델 응답' 단계로 판정한다.
-export async function seedSessions(input: { server: Server; fixture: Fixture; model: ModelRef; directory: string; step: Step; responses: Response[] }) {
+export async function seedSessions(input: { server: Server; fixture: Fixture; model: ModelRef; directory: string; step: Step; responses: Response[]; responseLimit: number }) {
   const { server, model, directory, step, responses } = input
   await mkdir(directory, { recursive: true })
   const location = `location%5Bdirectory%5D=${encodeURIComponent(directory)}`
@@ -198,6 +206,12 @@ export async function seedSessions(input: { server: Server; fixture: Fixture; mo
           if (problem) throw new Error(problem)
           const toolProblem = checkTool(turn.tool, assistants, record)
           if (toolProblem) throw new Error(toolProblem)
+          // 응답 시간에서 모델 자체의 지연(요청부터 마지막 토큰까지)을 빼고, 남은 서버·도구·클라이언트 처리 시간만 한도와 비교한다.
+          const wall = Date.now() - started
+          const modelMs = assistants.reduce((sum, m) => sum + Math.max(0, (m.time?.streamed ?? m.time?.completed ?? m.time?.created ?? 0) - (m.time?.created ?? 0)), 0)
+          Object.assign(record, { modelMs, overheadMs: Math.max(0, wall - modelMs), limitMs: input.responseLimit })
+          if (wall - modelMs > input.responseLimit)
+            throw new Error(`응답 처리 시간 한도 초과: 전체 ${wall}ms - 모델 지연 ${modelMs}ms = ${wall - modelMs}ms > 한도 ${input.responseLimit}ms`)
           record.passed = true
           answers.set(key(session, index), answer)
         } catch (error) {

@@ -42,9 +42,52 @@ export OPENCODE_SOURCE=/absolute/path/to/opencode
 
 실행할 때 출력되는 디렉터리 아래 `<시나리오>/<환경>/result.json`에서 통과 단계와 실패 단계를 확인하세요. TUI는 `terminal.txt`, 웹과 데스크톱은 `app.log`와 실패 시 `failure.png`를 남깁니다. 웹과 데스크톱의 앱 프로필은 실패한 실행에서만 남깁니다. 결과 위치는 `SCENARIO_ARTIFACTS`로 지정할 수 있습니다.
 
+## 목 모델
+
+`--model mock`은 실제 모델 대신 테스트가 띄우는 OpenAI 호환 목 모델을 씁니다. 서버·도구·화면은 실제 모델 모드와 똑같이 실제로 동작하고, 모델의 답만 고정됩니다. 그래서 결과가 매번 같고 모델 API 키나 로컬 모델이 필요 없습니다.
+
+```sh
+./test.sh all --model mock
+```
+
+- 목 모델은 fixture의 질문을 보낸 순서대로 받아, 해당 턴의 `assistant` 문구를 그대로 답합니다. 같은 질문이 여러 세션에 있어도 순서로 구분합니다.
+- 턴에 `tool`이 있으면 먼저 그 도구를 `tool.input` 인자로 호출하고, 도구 결과를 받은 뒤 답합니다.
+- 도구가 없는 요청(제목 생성 등)이나 순서에 맞지 않는 질문에는 `OK`로 답하고 `result.json`의 `mockCalls`에 `matched: false`로 남깁니다.
+- 사용자 설정 파일(`opencode.jsonc`)은 읽지 않습니다.
+- `SCENARIO_MOCK_DELAY_MS`로 응답마다 지연을 넣을 수 있습니다. 모델 지연을 뺀 시간 검증이 동작하는지 확인할 때 씁니다.
+
+## 노출 검증과 시간 검증
+
+모든 모드에서 화면 단계가 끝날 때마다 두 가지를 검사합니다.
+
+**노출 검증**: 화면 전체 텍스트(TUI는 터미널 프레임, 웹·데스크톱은 페이지 `body`)에서 시나리오가 정의한 문구(세션 제목, 질문, 답변, 실제 모델 모드라면 모델이 실제로 한 답)를 지운 뒤, 남은 텍스트에 다음이 있으면 실패합니다. 규칙은 `lib/checks.ts`의 `FORBIDDEN`에 있습니다.
+
+| 규칙 | 예 |
+|---|---|
+| 오류 표기 | `Error`, `Exception`, `Traceback`, `오류`, `에러` |
+| 실패 표기 | `failed`, `failure`, `실패` |
+| 내부 값 누출 | `undefined`, `NaN`, `[object Object]` |
+| 스택 추적 | `at fn (file.ts:12:3)`, `index.js:10:5` |
+| 시스템 오류 코드 | `ENOENT`, `EACCES`, `ECONNREFUSED` |
+| 모의 서버 누락 | `Unmocked`, `MockUnsupported` |
+| HTTP 오류 | `404 Not Found`, `500 Internal` |
+
+의도적으로 오류를 보여 주는 시나리오라면 시나리오의 `allow`에 그 줄을 맞추는 정규식을 넣습니다. fixture 모드에서는 턴에 `error: '메시지'`를 주면 앱이 그 답변을 오류로 끝난 것으로 그립니다.
+
+**시간 검증**
+
+| 단계 | 기준 | 기본 한도 | 바꾸는 방법 |
+|---|---|---|---|
+| 화면 단계 | 단계 전체 시간 | 15초 | 시나리오 `limits.step`, `SCENARIO_STEP_LIMIT_MS` |
+| `모델 응답` | 전체 시간 − 모델 지연 | 20초 | 시나리오 `limits.response`, `SCENARIO_RESPONSE_LIMIT_MS` |
+
+모델 지연은 서버가 기록한 어시스턴트 메시지마다 요청 시작(`time.created`)부터 마지막 토큰(`time.streamed`)까지의 합입니다. 나머지(서버 처리, 도구 실행, 폴링)만 한도와 비교하므로 느린 모델 때문에 실패하지는 않습니다. 환경 변수가 시나리오 값보다 우선합니다.
+
+`result.json`에는 단계별 `timings`(소요 시간과 한도)와 `limits`, 모델 모드에서는 질문별 `responses[].modelMs`·`overheadMs`가 남습니다.
+
 ## 모델 테스트
 
-새 모델이 기존 시나리오에 정상 응답하는지 확인하려면 `--model 제공자/모델`을 붙입니다.
+새 모델이 기존 시나리오에 정상 응답하는지 확인하려면 `--model 제공자/모델`을 붙입니다. 실제 모델 없이 같은 경로를 확인하려면 `--model mock`을 쓰세요.
 
 ```sh
 ./test.sh all --model ollama/gpt-oss:20b                  # 모든 시나리오 × 세 환경

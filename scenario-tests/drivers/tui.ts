@@ -44,6 +44,9 @@ export async function withTui(source: string, artifacts: string, fixture: Fixtur
         async select(session) {
           app.mockInput.pressKey(String(sessions.indexOf(session) + 1), { ctrl: true })
         },
+        async screen() {
+          return app.captureCharFrame()
+        },
         async expectConversation(session, answer) {
           const expected = expectedText(answers, session, answer)
           // 실제 서버는 응답이 프레임 예산(20프레임)보다 늦을 수 있어 더 기다린다.

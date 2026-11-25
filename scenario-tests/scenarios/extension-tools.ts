@@ -7,12 +7,12 @@ const fixtures = path.join(import.meta.dirname, '../fixtures')
 const mcp = {
   id: 'ses_mcp_echo',
   title: 'MCP 도구',
-  turns: [{ user: 'scenario_echo_echo 도구를 text "pong-42"로 호출하고 결과를 그대로 알려줘.', assistant: 'ECHO:pong-42', tool: { name: 'scenario_echo_echo', output: 'ECHO:pong-42' } }],
+  turns: [{ user: 'scenario_echo_echo 도구를 text "pong-42"로 호출하고 결과를 그대로 알려줘.', assistant: 'ECHO:pong-42', tool: { name: 'scenario_echo_echo', output: 'ECHO:pong-42', input: { text: 'pong-42' } } }],
 }
 const plugin = {
   id: 'ses_plugin_reverse',
   title: '플러그인 도구',
-  turns: [{ user: 'scenario_reverse 도구를 text "abc"로 호출하고 결과를 그대로 알려줘.', assistant: 'cba', tool: { name: 'scenario_reverse', output: 'cba' } }],
+  turns: [{ user: 'scenario_reverse 도구를 text "abc"로 호출하고 결과를 그대로 알려줘.', assistant: 'cba', tool: { name: 'scenario_reverse', output: 'cba', input: { text: 'abc' } } }],
 }
 
 export default defineScenario({
