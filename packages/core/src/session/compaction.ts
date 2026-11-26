@@ -433,8 +433,16 @@ export const layer = Layer.effect(
       const last = messages.at(-1)
       if (last?.type === "compaction" && last.status === "completed") return false
       // An encrypted native window estimates as nothing, so wait for a response to measure it.
+      //
+      // LOCAL PATCH (sayaya1090/opencode release-v2.3.2): wait the same way after any completed compaction, not only a
+      // native one. Right after a compaction no response is measured yet, so this decision would rest on the local
+      // estimate alone (`Token.estimate`, 4 characters per token). It can sit above the ceiling while the real prompt
+      // fits, and the session then compacts again at once; OpenCode v1 only compared provider-reported tokens. The next
+      // request measures the context instead, and a real overflow still compacts through the `overflow` trigger.
+      // Revert this patch and take the upstream fix once upstream addresses repeated compaction (#50474, #54993, #48827).
       const measured = messages.findLastIndex((message) => hasMeasuredPrompt(message, context.model.ref))
-      if (measured < messages.findLastIndex(SessionHistory.isNativeCompaction)) return false
+      if (measured < messages.findLastIndex((message) => message.type === "compaction" && message.status === "completed"))
+        return false
       return total(estimate ?? estimatePrompt(context)) >= ceiling
     }
 

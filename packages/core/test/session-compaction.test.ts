@@ -1570,3 +1570,24 @@ it.effect("a background summary waits for a response whose prompt is still cache
     expect(yield* summarizedAfterBreak("ses_precompute_hour", "1h")).not.toContain("Third question")
   }),
 )
+
+it.effect("auto compaction waits for a measured response after a compaction", () =>
+  Effect.gen(function* () {
+    const compaction = yield* SessionCompaction.Service
+    const session = yield* insertSession(Session.ID.make("ses_measure_after_compaction"))
+    const due = (messages: readonly SessionMessage.Info[]) =>
+      compaction
+        .compact({ reason: "auto", context: loaded(session, messages) })
+        .pipe(Effect.map((outcome) => outcome.status !== "skipped"))
+    const oversized = tokenText(resolved.limit.context)
+
+    // Right after a compaction nothing is measured, so the local estimate alone must not compact again.
+    expect(yield* due([completedSummary("Summary"), textUser(oversized)])).toBe(false)
+    // A response measured after the compaction decides again.
+    expect(
+      yield* due([completedSummary("Summary"), textUser("Question"), measured("Answer", resolved.limit.context), textUser("Next")]),
+    ).toBe(true)
+    // Without a compaction the estimate still decides, so an oversized first prompt compacts as before.
+    expect(yield* due([textUser(oversized)])).toBe(true)
+  }),
+)
