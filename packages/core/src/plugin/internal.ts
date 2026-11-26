@@ -30,6 +30,7 @@ import { ConfigPolicyPlugin } from "../config/plugin/policy.js"
 import { ConfigReferencePlugin } from "../config/plugin/reference.js"
 import { ConfigShellPlugin } from "../config/plugin/shell.js"
 import { ConfigSnapshotPlugin } from "../config/plugin/snapshot.js"
+import { ConfigHomeGitGuardPlugin } from "../config/plugin/home-git-guard.js"
 import { ConfigSkillPlugin } from "../config/plugin/skill.js"
 import { ConfigCompatibilityPlugin } from "../config/plugin/compatibility.js"
 import { ConfigToolOutputPlugin } from "../config/plugin/tool-output.js"
@@ -299,6 +300,7 @@ const post = [
   ConfigLocationWatcherPlugin.Plugin,
   ConfigShellPlugin.Plugin,
   ConfigSnapshotPlugin.Plugin,
+  ConfigHomeGitGuardPlugin.Plugin,
   ConfigToolOutputPlugin.Plugin,
   ConfigCompatibilityPlugin.Plugin,
   ConfigSkillPlugin.Plugin,
