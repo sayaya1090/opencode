@@ -277,6 +277,15 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
           globalFlags: ServerFlags,
           params: { name: Argument.String("name").pipe(Argument.withDescription("Name of the MCP server")) },
         }),
+        // LOCAL PATCH (sayaya1090/opencode): MCP secrets referenced as {credential:NAME}.
+        Spec.make("secret", {
+          description: "Store, list or remove MCP secrets referenced as {credential:NAME} in MCP config",
+          globalFlags: ServerFlags,
+          params: {
+            action: Argument.Literals("action", ["set", "list", "remove"]),
+            name: Argument.String("name").pipe(Argument.withDescription("Secret name"), Argument.optional),
+          },
+        }),
       ],
     }),
     Spec.make("plugin", {
