@@ -26,19 +26,23 @@ export const Plugin = define({
     const home = yield* isHomeRepository
     const loaded = yield* ConfigEntryObserver.observe(config, ctx.event, snapshot.reload())
     const guarded = () => home && Config.latest(loaded.entries, "snapshots") === undefined
-    // The toast is ephemeral and the plugin activates before a client listens, so warn once a session is in use here,
-    // when a client is certainly connected. Plugins load asynchronously, so the first `session.created` can precede
-    // this plugin; subscribing before snapshots turn off still catches the steps of the first guarded turn.
-    yield* ctx.event.subscribe({ types: ["session.created", "session.step.started", "session.step.ended"] }).pipe(
-      Stream.filter(guarded),
-      Stream.take(1),
-      Stream.runForEach(() =>
-        bus.publish(TuiEvent.ToastShow, {
-          title: "Snapshots turned off",
-          message: MESSAGE,
-          variant: "warning",
-          duration: 15_000,
-        }),
+    // The toast is ephemeral: a client only shows it while it is subscribed and already on that Location, which is
+    // not yet true while the plugin activates or the first session is being created. Warn after each session's first
+    // step instead, so a client that missed one warning sees the next. Subscribing before snapshots turn off means the
+    // first guarded turn is never missed.
+    const warned = new Set<string>()
+    yield* ctx.event.subscribe({ types: ["session.step.ended"] }).pipe(
+      Stream.filter((event) => guarded() && !warned.has(event.data.sessionID)),
+      Stream.runForEach((event) =>
+        Effect.andThen(
+          Effect.sync(() => warned.add(event.data.sessionID)),
+          bus.publish(TuiEvent.ToastShow, {
+            title: "Snapshots turned off",
+            message: MESSAGE,
+            variant: "warning",
+            duration: 15_000,
+          }),
+        ),
       ),
       Effect.forkScoped({ startImmediately: true }),
     )

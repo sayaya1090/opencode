@@ -13,8 +13,10 @@ import { Project } from "@opencode/core/project"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionEvent } from "@opencode/core/session/event"
+import { SessionMessage } from "@opencode/core/session/message"
 import { Snapshot } from "@opencode/core/snapshot"
 import { Document, Info } from "@opencode/schema/config"
+import { Money } from "@opencode/schema/money"
 import { TuiEvent } from "@opencode/schema/tui-event"
 import { Global } from "@opencode/util/global"
 import { Effect, Layer, Stream } from "effect"
@@ -43,18 +45,28 @@ const run = (input: { tmp: string; home: string; location: string; snapshots?: b
     yield* ConfigHomeGitGuardPlugin.Plugin.effect(host)
     const captured = (yield* snapshot.capture()) !== undefined
     yield* Effect.sleep("20 millis")
-    const beforeSession = [...toasts]
-    // Two sessions in a row: the warning belongs to the first one only.
-    for (const n of [1, 2])
+    // Two sessions; the warning waits for each session's first step and is not repeated within a session.
+    const sessions = [1, 2].map((n) => Session.ID.make(`ses_home_git_guard_${n}`))
+    for (const [n, sessionID] of sessions.entries())
       yield* bus.publish(SessionEvent.Created, {
-        sessionID: Session.ID.make(`ses_home_git_guard_${n}`),
+        sessionID,
         location: Location.Ref.make({ directory: AbsolutePath.make(input.location) }),
         projectID: Project.ID.global,
         slug: `guard-${n}`,
         version: "test",
       })
+    yield* Effect.sleep("20 millis")
+    const beforeStep = [...toasts]
+    for (const [n, sessionID] of [sessions[0], sessions[0], sessions[1]].entries())
+      yield* bus.publish(SessionEvent.Step.Ended, {
+        sessionID,
+        assistantMessageID: SessionMessage.ID.make(`msg_home_git_guard_${n}`),
+        finish: "stop",
+        cost: Money.USD.make(0),
+        tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+      })
     yield* Effect.sleep("50 millis")
-    return { captured, beforeSession, toasts }
+    return { captured, beforeStep, toasts }
   }).pipe(Effect.provide(layer(input)))
 
 // The plugin reads Location and Global itself, so it gets the same bound Location and home as the Snapshot service.
@@ -81,15 +93,15 @@ const setup = (tmp: string, files: Record<string, string>, repos: string[]) =>
   })
 
 describe("ConfigHomeGitGuardPlugin.Plugin", () => {
-  it.live("turns snapshots off and warns when the home folder is the repository", () =>
+  it.live("turns snapshots off and warns once per session when the home folder is the repository", () =>
     withTempDir((tmp) =>
       Effect.gen(function* () {
         yield* setup(tmp.path, { "home/notes.txt": "one\n" }, ["home"])
         const home = path.join(tmp.path, "home")
         const result = yield* run({ tmp: tmp.path, home, location: home })
         expect(result.captured).toBe(false)
-        expect(result.beforeSession).toEqual([])
-        expect(result.toasts).toEqual([ConfigHomeGitGuardPlugin.MESSAGE])
+        expect(result.beforeStep).toEqual([])
+        expect(result.toasts).toEqual([ConfigHomeGitGuardPlugin.MESSAGE, ConfigHomeGitGuardPlugin.MESSAGE])
       }),
     ).pipe(Effect.provide(PluginTestLayer)),
   )
