@@ -1591,3 +1591,44 @@ it.effect("auto compaction waits for a measured response after a compaction", ()
     expect(yield* due([textUser(oversized)])).toBe(true)
   }),
 )
+
+it.effect("auto compaction keeps deciding after a failed compaction and waits for the current provider's measurement", () =>
+  Effect.gen(function* () {
+    const compaction = yield* SessionCompaction.Service
+    const session = yield* insertSession(Session.ID.make("ses_measure_failed_or_switched"))
+    const due = (messages: readonly SessionMessage.Info[]) =>
+      compaction
+        .compact({ reason: "auto", context: loaded(session, messages) })
+        .pipe(Effect.map((outcome) => outcome.status !== "skipped"))
+    const failed = SessionMessage.CompactionFailed.make({
+      id: SessionMessage.ID.create(),
+      type: "compaction",
+      status: "failed",
+      reason: "auto",
+      error: { type: "compaction.failed", message: "Compaction produced no summary" },
+      time: { created: DateTime.makeUnsafe(0) },
+    })
+    const otherProvider = Schema.decodeUnknownSync(SessionMessage.Assistant)({
+      id: SessionMessage.ID.create(),
+      type: "assistant",
+      agent: Agent.defaultID,
+      model: { id: "other-model", providerID: "other" },
+      content: [{ type: "text", text: "Answer" }],
+      tokens: { input: resolved.limit.context, output: 100, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 0, completed: 1 },
+    })
+
+    // Only a completed compaction waits for a measurement; a failed one leaves the measured history in charge.
+    expect(
+      yield* due([
+        completedSummary("Summary"),
+        textUser("Question"),
+        measured("Answer", resolved.limit.context),
+        failed,
+        textUser("Next"),
+      ]),
+    ).toBe(true)
+    // A response measured by another provider does not count, so the wait continues after a provider switch.
+    expect(yield* due([completedSummary("Summary"), textUser("Question"), otherProvider, textUser("Next")])).toBe(false)
+  }),
+)

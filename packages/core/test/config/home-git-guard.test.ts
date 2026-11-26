@@ -1,3 +1,4 @@
+import { $ } from "bun"
 import { describe, expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
@@ -15,7 +16,7 @@ import { Session } from "@opencode/core/session"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionMessage } from "@opencode/core/session/message"
 import { Snapshot } from "@opencode/core/snapshot"
-import { Document, Info } from "@opencode/schema/config"
+import { Document, Event, Info } from "@opencode/schema/config"
 import { Money } from "@opencode/schema/money"
 import { TuiEvent } from "@opencode/schema/tui-event"
 import { Global } from "@opencode/util/global"
@@ -138,6 +139,64 @@ describe("ConfigHomeGitGuardPlugin.Plugin", () => {
         const result = yield* run({ tmp: tmp.path, home, location: path.join(home, "project") })
         expect(result.captured).toBe(true)
         expect(result.toasts).toEqual([])
+      }),
+    ).pipe(Effect.provide(PluginTestLayer)),
+  )
+
+  it.live("steps back when snapshots are set explicitly while running", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        yield* setup(tmp.path, { "home/notes.txt": "one\n" }, ["home"])
+        const home = path.join(tmp.path, "home")
+        yield* Effect.gen(function* () {
+          const snapshot = yield* Snapshot.Service
+          const bus = yield* Bus.Service
+          const config = yield* Config.Test
+          const plugins = yield* Plugin.Service
+          yield* config.setEntries([])
+          const host = yield* PluginHost.make(plugins, "test")
+          yield* ConfigSnapshotPlugin.Plugin.effect(host)
+          yield* ConfigHomeGitGuardPlugin.Plugin.effect(host)
+          expect(yield* snapshot.capture()).toBeUndefined()
+
+          yield* config.setEntries([new Document({ type: "document", info: new Info({ snapshots: true }) })])
+          yield* bus.publish(Event.Updated, {})
+          for (let attempt = 0; attempt < 200; attempt++) {
+            if ((yield* snapshot.capture()) !== undefined) return
+            yield* Effect.sleep("10 millis")
+          }
+          return yield* Effect.die(new Error("Timed out waiting for the guard to step back"))
+        }).pipe(Effect.provide(layer({ tmp: tmp.path, home, location: home })))
+      }),
+    ).pipe(Effect.provide(PluginTestLayer)),
+  )
+
+  it.live("also guards a home folder that is a linked worktree, whose .git is a file", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const main = path.join(tmp.path, "main")
+        const home = path.join(tmp.path, "home")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(main)
+          await fs.writeFile(path.join(main, "readme.md"), "x\n")
+          await $`git init -q`.cwd(main).quiet()
+          await $`git -c user.email=t@t -c user.name=t -c core.fsmonitor=false add .`.cwd(main).quiet()
+          await $`git -c user.email=t@t -c user.name=t commit -qm init`.cwd(main).quiet()
+          await $`git worktree add -q ${home}`.cwd(main).quiet()
+        })
+        expect((yield* Effect.promise(() => fs.stat(path.join(home, ".git")))).isFile()).toBe(true)
+        // Only the capture matters here; sessions need a project row that a linked worktree does not get in this layer.
+        const captured = yield* Effect.gen(function* () {
+          const snapshot = yield* Snapshot.Service
+          const config = yield* Config.Test
+          const plugins = yield* Plugin.Service
+          yield* config.setEntries([])
+          const host = yield* PluginHost.make(plugins, "test")
+          yield* ConfigSnapshotPlugin.Plugin.effect(host)
+          yield* ConfigHomeGitGuardPlugin.Plugin.effect(host)
+          return (yield* snapshot.capture()) !== undefined
+        }).pipe(Effect.provide(layer({ tmp: tmp.path, home, location: home })))
+        expect(captured).toBe(false)
       }),
     ).pipe(Effect.provide(PluginTestLayer)),
   )

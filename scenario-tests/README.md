@@ -164,6 +164,14 @@ fixture: {
 - MCP 도구와 플러그인 도구는 기본으로 Code Mode의 `execute` 안에서만 보입니다. `codemode: false`가 없으면 모델이 `No tool named …` 오류를 받습니다.
 - 작은 로컬 모델은 지시해도 가끔 도구를 호출하지 않습니다. 이때 `모델 응답` 단계가 `모델이 … 도구를 호출하지 않았습니다`로 실패합니다.
 
+## 포크 패치 E2E
+
+포크 로컬 패치(홈 git 가드, 컴팩션 실측 대기, MCP secret)는 화면 시나리오가 아니라 빌드한 바이너리를 직접 실행해 확인합니다. 내용과 실행 방법은 저장소 루트의 `FORK.md`를 보세요.
+
+```sh
+OPENCODE_BIN=<빌드한 바이너리> bun scenario-tests/fork/e2e.ts [home-git-guard|compaction|mcp-secret]
+```
+
 ## 시나리오 작성
 
 `scenarios/<이름>.ts` 파일을 추가하면 실행기가 자동으로 찾습니다. 파일은 `defineScenario`로 만든 객체를 기본 내보내기로 둡니다.

@@ -15,6 +15,7 @@ import { ConfigEntryObserver } from "./entry-observer.js"
 export const MESSAGE =
   'Your home folder is a Git repository, so undo snapshots are off to keep replies from hanging. Open a project folder, or set "snapshots": true to turn them back on.'
 
+// LOCAL PATCH (sayaya1090/opencode): see FORK.md. Revisit once upstream bounds snapshot scans (#65239, #62442).
 // A home folder that is a Git repository makes every pre-turn snapshot walk the whole home directory, which can
 // stall replies without an error. Unless the user set `snapshots` explicitly, turn snapshots off there and say so.
 export const Plugin = define({

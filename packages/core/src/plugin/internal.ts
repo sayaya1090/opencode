@@ -31,6 +31,7 @@ import { ConfigPolicyPlugin } from "../config/plugin/policy.js"
 import { ConfigReferencePlugin } from "../config/plugin/reference.js"
 import { ConfigShellPlugin } from "../config/plugin/shell.js"
 import { ConfigSnapshotPlugin } from "../config/plugin/snapshot.js"
+// LOCAL PATCH (sayaya1090/opencode): fork-only built-in plugins, see FORK.md.
 import { ConfigHomeGitGuardPlugin } from "../config/plugin/home-git-guard.js"
 import { ConfigSkillPlugin } from "../config/plugin/skill.js"
 import { ConfigCompatibilityPlugin } from "../config/plugin/compatibility.js"
@@ -250,7 +251,7 @@ const pre = [
   ToolInputRepairPlugin.Plugin,
   ConfigWorktreePlugin.Plugin,
   ConfigMcpPlugin.Plugin,
-  ConfigMcpSecretPlugin.Plugin,
+  ConfigMcpSecretPlugin.Plugin, // LOCAL PATCH, see FORK.md
   McpCodeModeDefaultsPlugin.Plugin,
   WellKnownPlugin.Plugin,
   VcsGitPlugin.Plugin,
@@ -302,7 +303,7 @@ const post = [
   ConfigLocationWatcherPlugin.Plugin,
   ConfigShellPlugin.Plugin,
   ConfigSnapshotPlugin.Plugin,
-  ConfigHomeGitGuardPlugin.Plugin,
+  ConfigHomeGitGuardPlugin.Plugin, // LOCAL PATCH, see FORK.md
   ConfigToolOutputPlugin.Plugin,
   ConfigCompatibilityPlugin.Plugin,
   ConfigSkillPlugin.Plugin,

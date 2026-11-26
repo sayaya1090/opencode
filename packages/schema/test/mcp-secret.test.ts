@@ -26,6 +26,19 @@ describe("McpSecret", () => {
     expect(McpSecret.resolve("plain {env:X} value", secrets)).toEqual({ text: "plain {env:X} value", missing: [] })
   })
 
+  test("does not resolve references that appear inside a stored secret", () => {
+    const nested = new Map([["outer", "pre-{credential:inner}-post"], ["inner", "leaked"]])
+    expect(McpSecret.resolve("Bearer {credential:outer}", nested)).toEqual({
+      text: "Bearer pre-{credential:inner}-post",
+      missing: [],
+    })
+  })
+
+  test("keeps special replacement characters in secrets literally", () => {
+    const special = new Map([["token", "a$&b$1c$$"]])
+    expect(McpSecret.resolve("{credential:token}", special).text).toBe("a$&b$1c$$")
+  })
+
   test("maps names to credential IDs and back", () => {
     expect(McpSecret.nameOf(McpSecret.credentialID("github"))).toBe("github")
     expect(McpSecret.nameOf("cred_other")).toBeUndefined()
